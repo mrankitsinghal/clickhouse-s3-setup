@@ -1,0 +1,70 @@
+version: '3.8'
+
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8
+    container_name: clickhouse-server
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - ./config/config.xml:/etc/clickhouse-server/config.d/docker.xml
+      - ./config/network.xml:/etc/clickhouse-server/users.d/network.xml
+      - ./config/macros.xml:/etc/clickhouse-server/config.d/macros.xml
+      - ./config/storage_policy.xml:/etc/clickhouse-server/config.d/storage_policy.xml
+    environment:
+      CLICKHOUSE_PASSWORD: clickhouse
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    depends_on:
+      clickhouse-keeper:
+        condition: service_started
+      minio:
+        condition: service_started
+      create-bucket:
+        condition: service_completed_successfully
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+
+  clickhouse-keeper:
+    image: clickhouse/clickhouse-keeper:25.8
+    container_name: clickhouse-keeper
+    volumes:
+      - keeper_data:/var/lib/clickhouse-keeper
+      - ./config/keeper_config.xml:/etc/clickhouse-keeper/keeper_config.xml
+    environment:
+      CLICKHOUSE_KEEPER_CONFIG: /etc/clickhouse-keeper/keeper_config.xml
+
+  minio:
+    image: minio/minio:latest
+    container_name: minio
+    ports:
+      - "9001:9001"
+      - "9002:9000"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    command: server /data --console-address ":9001"
+    volumes:
+      - minio_data:/data
+
+  create-bucket:
+    image: minio/mc:latest
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      until /usr/bin/mc alias set myminio http://minio:9000 minioadmin minioadmin; do
+        echo 'Waiting for MinIO...';
+        sleep 1;
+      done;
+      /usr/bin/mc mb myminio/clickhouse-bucket;
+      exit 0;
+      "
+
+volumes:
+  clickhouse_data:
+  keeper_data:
+  minio_data:
